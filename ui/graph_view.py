@@ -21,7 +21,9 @@ from PySide6.QtCore import (
     Property,
     QEasingCurve,
     QEvent,
+    QPointF,
     QPropertyAnimation,
+    QRectF,
     Qt,
     Signal,
 )
@@ -112,13 +114,11 @@ class GraphView(QGraphicsView):
 
         #     self._init_minimap()
         self._init_frame_button()
-        self._suspend_edge_undo = False
+        self._interaction_geometry = None
         self.undo_stack = QUndoStack(self)
-        self.graph_scene.connection_created.connect(
-            lambda a, b: (
-                None
-                if self._suspend_edge_undo
-                else self.undo_stack.push(AddEdgeCommand(self, a, b))
+        self.graph_scene.connections_changed.connect(
+            lambda before, after: self.undo_stack.push(
+                ChangeConnectionsCommand(self, before, after)
             )
         )
         self._apply_theme()
@@ -238,6 +238,7 @@ class GraphView(QGraphicsView):
                 scene.restore_pending_connection()
             scene.drag_edges.clear()
             scene.pending_port = None
+            scene.finish_connection_change()
 
         self.close_node_palette()
 
@@ -477,6 +478,8 @@ class GraphView(QGraphicsView):
                     NodeItem.update_traduction(item, Config.lang)
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._interaction_geometry = self._geometry_snapshot()
         if self._palette and self._palette.isVisible():
             self.close_node_palette()
             event.accept()
@@ -494,6 +497,46 @@ class GraphView(QGraphicsView):
 
         self.setDragMode(QGraphicsView.RubberBandDrag)
         super().mouseReleaseEvent(event)
+        if event.button() == Qt.LeftButton:
+            self._commit_geometry_change()
+
+    def _geometry_snapshot(self):
+        nodes = {
+            node_id: QPointF(item.pos()) for node_id, item in self.node_items.items()
+        }
+        comments = {
+            item: (QPointF(item.pos()), QRectF(item.rect()))
+            for item in self.graph_scene.items()
+            if isinstance(item, CommentBoxItem)
+        }
+        return nodes, comments
+
+    def _commit_geometry_change(self):
+        if self._interaction_geometry is None:
+            return
+
+        old_geometry = self._interaction_geometry
+        self._interaction_geometry = None
+        self._push_geometry_change(old_geometry)
+
+    def _push_geometry_change(self, old_geometry):
+        old_nodes, old_comments = old_geometry
+        new_nodes, new_comments = self._geometry_snapshot()
+
+        node_positions = {
+            node_id: (old_pos, new_nodes[node_id])
+            for node_id, old_pos in old_nodes.items()
+            if node_id in new_nodes and old_pos != new_nodes[node_id]
+        }
+        comment_geometries = {
+            comment: (old_geometry, new_comments[comment])
+            for comment, old_geometry in old_comments.items()
+            if comment in new_comments and old_geometry != new_comments[comment]
+        }
+        if node_positions or comment_geometries:
+            self.undo_stack.push(
+                MoveItemsCommand(self, node_positions, comment_geometries)
+            )
 
     def create_comment_box(self):
         view_pos = self.mapFromGlobal(QCursor.pos())
@@ -528,6 +571,9 @@ class GraphView(QGraphicsView):
             self.graph_scene.removeItem(node_item)
 
         del self.node_items[node_id]
+
+    def remove_edge_item(self, edge_id):
+        self.graph_scene.remove_core_edge(edge_id)
 
     def get_selected_node_items(self):
         return [
@@ -605,6 +651,7 @@ class GraphView(QGraphicsView):
             Debug.Log(f"Pasted {len(nodes_data)} nodes")
 
     def auto_layout(self):
+        old_geometry = self._geometry_snapshot()
         l = GraphLayoutEngine(self.graph)
         positions = l.compute()
 
@@ -618,6 +665,7 @@ class GraphView(QGraphicsView):
             if item:
                 item.setPos(x, y)
                 self.graph_scene.update_edges_for_node(item)
+        self._push_geometry_change(old_geometry)
 
     # def centerOn(self, *args):
     #     super().centerOn(*args)

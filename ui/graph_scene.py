@@ -29,9 +29,9 @@ from ui.edge_item import EdgeItem
 from ui.port_item import PortItem
 
 
-class GraphScene(QGraphicsScene):  # TODO Add undo commands
+class GraphScene(QGraphicsScene):
     node_selected = Signal(object)
-    connection_created = Signal(object, object)
+    connections_changed = Signal(object, object)
     graph_changed = Signal()
     auto_save_triggered = Signal()
 
@@ -47,11 +47,35 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
         self.is_ctrl = False
         self.edge_logger_counter = "+1"
         self.old_hover_port = None
+        self._connections_before = None
+
+    def connection_snapshot(self):
+        return tuple(
+            sorted(
+                ((edge.source, edge.target) for edge in self.graph.edges.values()),
+                key=lambda ports: (ports[0].id, ports[1].id),
+            )
+        )
+
+    def begin_connection_change(self):
+        if self._connections_before is None:
+            self._connections_before = self.connection_snapshot()
+
+    def finish_connection_change(self):
+        if self._connections_before is None:
+            return
+
+        before = self._connections_before
+        self._connections_before = None
+        after = self.connection_snapshot()
+        if before != after:
+            self.connections_changed.emit(before, after)
 
     def start_connection(self, first_port):
         if self.block_input:
             return
 
+        self.begin_connection_change()
         self.block_input = True
         self.is_ctrl = False
         modifier = QApplication.keyboardModifiers()
@@ -233,6 +257,7 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
 
     def end_connection(self, first_port):
         if not self.drag_edges:
+            self.finish_connection_change()
             return
 
         mouse_pos = self.views()[0].mapToScene(
@@ -255,6 +280,7 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
                     )
                 self._show_invalid_feedback()
                 self.restore_pending_connection()
+                self.finish_connection_change()
                 return
             else:
                 self.views()[0].show_node_palette(mouse_pos)
@@ -290,6 +316,7 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
             for drag_edge in self.drag_edges:
                 if drag_edge.source_port.port.node.id == second_port.port.node.id:
                     self.restore_pending_connection()
+                    self.finish_connection_change()
                     return
 
         if modifier == Qt.ControlModifier:  # Ctrl + LB:
@@ -311,6 +338,7 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
                     self.switch_connections(first_port, second_port, False)
                 case _:
                     self.restore_pending_connection()
+                    self.finish_connection_change()
                     return
 
         for drag_edge in self.drag_edges:
@@ -351,10 +379,14 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
 
         self.drag_edges.clear()
         self.pending_port = None
+        self.finish_connection_change()
         if Config.DEBUG:
             self.edge_logger_counter = "+1"
 
     def set_edge(self, first_port, second_port, drag_edge):
+        started_here = self._connections_before is None
+        if started_here:
+            self.begin_connection_change()
 
         valid = GraphValidator.is_valid_connection(self.graph, first_port, second_port)
         if not valid and not self.is_ctrl:
@@ -362,6 +394,8 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
                 self.restore_pending_connection()
             else:
                 self._show_invalid_feedback()
+            if started_here:
+                self.finish_connection_change()
             return
 
         if not drag_edge:
@@ -401,6 +435,8 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
 
         if Config.SYNC_NODES_AND_GEN:
             self.graph_changed.emit()
+        if started_here:
+            self.finish_connection_change()
 
     def _show_invalid_feedback(self):
         if not self.drag_edges:
@@ -461,10 +497,9 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
         if reset:
             colorize_port.overwrite_color("reset")
 
-        elif colorize_port.port.port_type == PortType.ANY:
-            if colorize_port.edges:
-                color = colorize_port.edges[0].get_default_style().color
-                colorize_port.overwrite_color(color)
+        elif colorize_port.port.port_type == PortType.ANY and colorize_port.edges:
+            color = colorize_port.edges[0].get_default_style().color
+            colorize_port.overwrite_color(color)
 
     def add_core_edge(self, core_edge, node_items):
 
@@ -485,6 +520,24 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
 
         self.colorize_port(source_port_item, False)
         self.colorize_port(target_port_item, False)
+
+    def remove_core_edge(self, edge_id):
+        for item in list(self.items()):
+            if not isinstance(item, EdgeItem) or not item.edge:
+                continue
+            if item.edge.id != edge_id:
+                continue
+
+            ports = (item.source_port, item.target_port)
+            for port in ports:
+                if port and item in port.edges:
+                    port.edges.remove(item)
+            self.removeItem(item)
+
+            for port in ports:
+                if port and not port.edges:
+                    port.overwrite_color("reset")
+            return
 
     def update_edges_for_node(self, node_item):
         for port_item in node_item.port_items.values():
@@ -523,5 +576,6 @@ class GraphScene(QGraphicsScene):  # TODO Add undo commands
                 Logger.LogMessage("SCENE.RightButton: cancel dragging")
             self.restore_pending_connection()
             self.drag_edges.clear()
+            self.finish_connection_change()
 
         super().mousePressEvent(event)

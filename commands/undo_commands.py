@@ -62,21 +62,17 @@ class RemoveNodeCommand(QUndoCommand):
 
     def redo(self):
         self._capture()
-        self.view._suspend_edge_undo = True
         self.view.remove_node_item(self.node_id)
-        self.view._suspend_edge_undo = False
 
     def undo(self):
         if not self.node:
             return
-        self.view._suspend_edge_undo = True
         self.graph.add_node(self.node)
         self.view.add_node_item(self.node)
         for source_port, target_port in self.edge_port_pairs:
             edge = self.graph.add_edge(source_port, target_port)
             if edge:
                 self.scene.add_core_edge(edge, self.view.node_items)
-        self.view._suspend_edge_undo = False
 
 
 class AddEdgeCommand(QUndoCommand):
@@ -95,41 +91,95 @@ class AddEdgeCommand(QUndoCommand):
             self.edge_id = None
             return
         self.edge_id = edge.id
-        self.scene.add_core_edge(edge, self.node_items)
+        self.scene.add_core_edge(edge, self.view.node_items)
 
     def undo(self):
         if not self.edge_id:
             return
-        self.graph.remove_edge(self.edge_id)
         self.view.remove_edge_item(self.edge_id)
+        self.graph.remove_edge(self.edge_id)
         self.edge_id = None
 
 
-class MoveNodeCommand(QUndoCommand):
-    def __init__(self, view, node_id: str, old_pos, new_pos):
-        super().__init__("Move Node")
+class ChangeConnectionsCommand(QUndoCommand):
+    def __init__(self, view, before, after):
+        super().__init__("Change Connections")
         self.view = view
         self.graph = view.graph
-        self.node_id = node_id
-        self.old_pos = old_pos
-        self.new_pos = new_pos
+        self.scene = view.graph_scene
+        self.before = tuple(before)
+        self.after = tuple(after)
+        self._already_applied = True
 
     def redo(self):
-        self._apply(self.new_pos)
+        # The scene has already performed the user interaction when the command
+        # is pushed. Avoid tearing down and recreating the same connections.
+        if self._already_applied:
+            self._already_applied = False
+            return
+        self._apply(self.after)
 
     def undo(self):
-        self._apply(self.old_pos)
+        self._apply(self.before)
 
-    def _apply(self, pos):
-        node = self.graph.nodes.get(self.node_id)
-        if not node:
-            return
-        node.x = pos.x()
-        node.y = pos.y()
-        item = self.view.node_items.get(self.node_id)
-        if item:
+    def _apply(self, connections):
+        for edge_id in list(self.graph.edges):
+            self.view.remove_edge_item(edge_id)
+            self.graph.remove_edge(edge_id)
+
+        for source_port, target_port in connections:
+            if (
+                source_port.node.id not in self.graph.nodes
+                or target_port.node.id not in self.graph.nodes
+            ):
+                continue
+            edge = self.graph.add_edge(source_port, target_port)
+            if edge:
+                self.scene.add_core_edge(edge, self.view.node_items)
+
+
+class MoveItemsCommand(QUndoCommand):
+    def __init__(self, view, node_positions, comment_geometries):
+        node_count = len(node_positions)
+        comment_count = len(comment_geometries)
+        if node_count and not comment_count:
+            label = "Move Node" if node_count == 1 else "Move Nodes"
+        elif comment_count and not node_count:
+            label = "Move Comment" if comment_count == 1 else "Move Comments"
+        else:
+            label = "Move Items"
+        super().__init__(label)
+        self.view = view
+        self.graph = view.graph
+        self.node_positions = node_positions
+        self.comment_geometries = comment_geometries
+
+    def redo(self):
+        self._apply(use_new=True)
+
+    def undo(self):
+        self._apply(use_new=False)
+
+    def _apply(self, use_new):
+        state_index = 1 if use_new else 0
+
+        for node_id, states in self.node_positions.items():
+            pos = states[state_index]
+            node = self.graph.nodes.get(node_id)
+            item = self.view.node_items.get(node_id)
+            if not node or not item:
+                continue
             item.setPos(pos)
+            node.x = pos.x()
+            node.y = pos.y()
             self.view.graph_scene.update_edges_for_node(item)
+
+        for comment, states in self.comment_geometries.items():
+            if comment.scene() is not self.view.graph_scene:
+                continue
+            pos, rect = states[state_index]
+            comment.setPos(pos)
+            comment.setRect(rect)
 
 
 class PasteCommand(QUndoCommand):
@@ -200,8 +250,8 @@ class PasteCommand(QUndoCommand):
 
     def undo(self):
         for eid in list(self.created_edge_ids):
-            self.graph.remove_edge(eid)
             self.view.remove_edge_item(eid)
+            self.graph.remove_edge(eid)
         self.created_edge_ids.clear()
 
         for nid in list(self.created_node_ids):

@@ -254,6 +254,7 @@ class NodePalette(QWidget):
                 scene = view.scene()
                 if scene and scene.drag_edges:
                     scene.restore_pending_connection()
+                    scene.finish_connection_change()
         super().closeEvent(event)
 
     def get_icon(self, name):
