@@ -133,7 +133,7 @@ class VisualBashEditor(QMainWindow):
     def resizeEvent(self, event):
         self.toolbar.resize_buttons(event.size().width())
         if Info.get_device_type() == "phone":
-            if self.main_splitter.orientation() is self.work_space.main_splitter.orientation().Horizontal:
+            if self.work_space.orientation().Horizontal:
                 if event.size().width() < event.size().height():
                     Config.LAYOUT[0] = "phone"
                     self.work_space.set_layout()
