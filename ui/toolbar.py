@@ -18,13 +18,30 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
+from PySide6.QtGui import QAction, QInputDevice
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QMenu, QPushButton, QToolButton
 
 from core.config import Config, ConfigManager
 from core.icons import Icon
 from core.traduction import Traduction
 from themes.theme_manager import Theme
+
+
+def _is_touch_only_device():
+    device_types = {device.type() for device in QInputDevice.devices()}
+    return (
+        QInputDevice.DeviceType.TouchScreen in device_types
+        and QInputDevice.DeviceType.Mouse not in device_types
+        and QInputDevice.DeviceType.TouchPad not in device_types
+    )
+
+
+def _with_touch_undo_history(toolbar, touch_only):
+    toolbar = list(toolbar)
+    if touch_only and "undo_history_button" not in toolbar:
+        position = toolbar.index("stretch") if "stretch" in toolbar else len(toolbar)
+        toolbar.insert(position, "undo_history_button")
+    return toolbar
 
 
 class Toolbar(QHBoxLayout):
@@ -108,6 +125,10 @@ class Toolbar(QHBoxLayout):
                 self.layout_button,
                 ("layout_options", "Layouts"),
             ],
+            "undo_history_button": [
+                self.undo_history_button,
+                ("undo_history", "Undo History"),
+            ],
             "layout_default_action": [
                 self.layout_default_action,
                 ("default_layout", "Default Layout"),
@@ -183,7 +204,9 @@ class Toolbar(QHBoxLayout):
         self.apply_ui_texts()
         self._apply_theme()
 
-        self.toolbar = Config.TOOLBAR
+        self.toolbar = _with_touch_undo_history(
+            Config.TOOLBAR, _is_touch_only_device()
+        )
         self.min_width = 0
         for button in self.toolbar:
             if button == "stretch":
@@ -209,6 +232,23 @@ class Toolbar(QHBoxLayout):
         self.layout_frame_button = QPushButton()
         self.layout_mirror_horizontal_button = QPushButton()
         self.layout_mirror_vertical_button = QPushButton()
+
+        self.undo_history_button = QToolButton()
+        self.undo_history_button.setPopupMode(QToolButton.MenuButtonPopup)
+        self.undo_history_button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.undo_history_menu = QMenu(self.editor)
+        self.undo_history_menu.setWindowFlags(
+            self.undo_history_menu.windowFlags()
+            | Qt.FramelessWindowHint
+            | Qt.NoDropShadowWindowHint
+        )
+        self.undo_history_menu.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.undo_history_button.setMenu(self.undo_history_menu)
+        self.undo_history_button.clicked.connect(self.editor.graph_view.undo)
+        self.undo_history_menu.aboutToShow.connect(self._populate_undo_history)
+        self.editor.graph_view.undo_stack.indexChanged.connect(
+            self._update_undo_history_button
+        )
 
         self.hamburger_button = QToolButton()
         self.hamburger_button.setText("☰")
@@ -250,6 +290,60 @@ class Toolbar(QHBoxLayout):
         self.layout_mirror_vertical_action = self.layout_menu.addAction("")
 
         self.layout_button.setMenu(self.layout_menu)
+
+        self._update_undo_history_button()
+
+    def _populate_undo_history(self):
+        stack = self.editor.graph_view.undo_stack
+        self.undo_history_menu.clear()
+
+        undo_label = Traduction.get_trad("shortcut_undo", "Undo")
+        redo_label = Traduction.get_trad("shortcut_redo", "Redo")
+
+        for command_index in range(stack.index() - 1, -1, -1):
+            action = self.undo_history_menu.addAction(
+                f"{undo_label}: {stack.command(command_index).text()}"
+            )
+            action.triggered.connect(
+                lambda checked=False, target=command_index: (
+                    self.editor.graph_view.set_undo_index(target)
+                )
+            )
+
+        if stack.index() and stack.index() < stack.count():
+            self.undo_history_menu.addSeparator()
+
+        for command_index in range(stack.index(), stack.count()):
+            action = self.undo_history_menu.addAction(
+                f"{redo_label}: {stack.command(command_index).text()}"
+            )
+            action.triggered.connect(
+                lambda checked=False, target=command_index + 1: (
+                    self.editor.graph_view.set_undo_index(target)
+                )
+            )
+
+        if stack.count() == 0:
+            action = self.undo_history_menu.addAction(
+                Traduction.get_trad(
+                    "empty_undo_history", "No actions to undo or redo"
+                )
+            )
+            action.setEnabled(False)
+
+    def _update_undo_history_button(self, _index=None):
+        stack = self.editor.graph_view.undo_stack
+        self.undo_history_button.setEnabled(stack.count() > 0)
+        self.undo_history_button.setAccessibleName(
+            Traduction.get_trad("undo_history", "Undo History")
+        )
+        if stack.canUndo():
+            undo_label = Traduction.get_trad("shortcut_undo", "Undo")
+            self.undo_history_button.setToolTip(f"{undo_label}: {stack.undoText()}")
+        else:
+            self.undo_history_button.setToolTip(
+                Traduction.get_trad("undo_history", "Undo History")
+            )
 
     def setup_signals(self):
         for items in self.TOOLS:
@@ -324,6 +418,7 @@ class Toolbar(QHBoxLayout):
                     )
             else:
                 self.TOOLS[items][0].setText(Traduction.get_trad(*self.TOOLS[items][1]))
+        self._update_undo_history_button()
 
     def _apply_theme(self):
         for button in self.TOOLS:
@@ -338,8 +433,11 @@ class Toolbar(QHBoxLayout):
             elif isinstance(self.TOOLS[button][0], QToolButton):
                 self.TOOLS[button][0].setStyleSheet(toolbutton_style())
 
+        self.undo_history_button.setIcon(Icon.load_icon("toolbar", "undo_history"))
+
         self.more_menu.setStyleSheet(apply_menu_style())
         self.layout_menu.setStyleSheet(apply_menu_style())
+        self.undo_history_menu.setStyleSheet(apply_menu_style())
 
     def set_mirror_icon(self, button):
         if button.startswith("mirror_horizontal_"):

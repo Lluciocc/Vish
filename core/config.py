@@ -35,6 +35,7 @@ class Config:
         "save_button",
         "load_button",
         "layout_button",
+        "undo_history_button",
         "stretch",
         "run_bash_button",
         "clipboard_button",

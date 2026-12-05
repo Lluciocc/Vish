@@ -123,6 +123,24 @@ class GraphView(QGraphicsView):
         )
         self._apply_theme()
 
+    def set_undo_index(self, index):
+        index = max(0, min(index, self.undo_stack.count()))
+        if index == self.undo_stack.index():
+            return
+
+        self.undo_stack.setIndex(index)
+        self.clear_property_panel_request.emit()
+        if Config.SYNC_NODES_AND_GEN:
+            self.graph_scene.graph_changed.emit()
+
+    def undo(self):
+        if self.undo_stack.canUndo():
+            self.set_undo_index(self.undo_stack.index() - 1)
+
+    def redo(self):
+        if self.undo_stack.canRedo():
+            self.set_undo_index(self.undo_stack.index() + 1)
+
     def get_zoom(self):
         return self.scale_factor
 
@@ -356,18 +374,13 @@ class GraphView(QGraphicsView):
             event.accept()
             return
         if event.matches(QKeySequence.Undo):  # Ctrl+Z
-            self.undo_stack.undo()
-            self.clear_property_panel_request.emit()
-            if Config.SYNC_NODES_AND_GEN:
-                self.graph_scene.graph_changed.emit()
+            self.undo()
             return
 
         if event.matches(QKeySequence.Redo) or (
             event.key() == Qt.Key_Y and event.modifiers() & Qt.ControlModifier
         ):  # Ctrl+Shift+Z or Ctrl+Y
-            self.undo_stack.redo()
-            self.clear_property_panel_request.emit()
-
+            self.redo()
             return
         if event.matches(QKeySequence.SelectAll):  # Ctrl+A
             self.scene().clearSelection()
