@@ -84,7 +84,6 @@
             description = "Vish is a graphical editor for creating and managing Bash scripts using a node-based interface";
             homepage = "https://github.com/Lluciocc/Vish";
             license = lib.licenses.gpl3;
-            sourceProvenance = with lib.sourceTypes; [ fromSource ];
             mainProgram = "vish";
             platforms = supportedSystems;
           };
@@ -99,11 +98,6 @@
       { pkgs, ... }:
       let
         package = pkgs.callPackage vish { };
-        app = {
-          type = "app";
-          program = "${package}/bin/vish";
-          inherit (package) meta;
-        };
         shell = pkgs.mkShell {
           buildInputs = with pkgs; [
             python3Packages.virtualenv
@@ -119,9 +113,6 @@
       {
         packages.vish = package;
         packages.default = package;
-
-        apps.vish = app;
-        apps.default = app;
 
         devShells.default = shell;
       }
