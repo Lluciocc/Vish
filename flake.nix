@@ -81,7 +81,7 @@
           '';
 
           meta = {
-            description = "Vish is a graphical editor for creating and managing Bash scripts using a node-based interface";
+            description = "Graphical editor for creating and managing Bash scripts using a node-based interface";
             homepage = "https://github.com/Lluciocc/Vish";
             license = lib.licenses.gpl3;
             mainProgram = "vish";
