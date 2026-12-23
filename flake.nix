@@ -2,7 +2,7 @@
   description = "Vish is a graphical editor for creating and managing Bash scripts using a node-based interface";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
+    nixpkgs.url = "https://channels.nixos.org/nixpkgs-unstable/nixexprs.tar.zst";
   };
 
   outputs =
