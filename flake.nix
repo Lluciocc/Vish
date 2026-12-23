@@ -75,7 +75,7 @@
           ];
 
           postInstall = ''
-            makeWrapper '${python}/bin/python3' "$out/bin/vish" \
+            makeWrapper '${lib.getExe python}' "$out/bin/vish" \
               --prefix QT_PLUGIN_PATH : "${qtbase}/${qtbase.qtPluginPrefix}" \
               --add-flag "$out/share/vish/main.py"
           '';
